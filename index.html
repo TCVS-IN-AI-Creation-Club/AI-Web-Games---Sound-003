@@ -1,0 +1,421 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>雷霆特攻 2.2</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10172b;color:white;font-family:Arial,sans-serif;text-align:center}
+h1{color:#65d9ff}
+#hud{display:flex;justify-content:center;gap:20px;flex-wrap:wrap;padding:12px;font-weight:bold}
+canvas{display:block;width:min(96vw,640px);height:auto;margin:auto;background:#111a30;border:2px solid #536a94;border-radius:10px;touch-action:none}
+button{padding:12px 28px;background:#1769d2;color:white;border:0;border-radius:8px;font-weight:bold;cursor:pointer;margin:10px}
+#bossbox{width:min(90%,500px);margin:8px auto}
+#bossbar{height:13px;background:#444;border-radius:10px;overflow:hidden}
+#bossfill{height:100%;width:100%;background:#ef405c}
+#msg{min-height:28px;color:#ffe47a;font-weight:bold}
+#help{font-size:13px;color:#b8c7df;padding:10px}
+</style>
+</head>
+<body>
+<h1>⚡ 雷霆特攻 2.2</h1>
+<div id="hud">
+<span>⭐ 分數：<b id="score">0</b></span>
+<span>❤️ 生命：<b id="life">5</b></span>
+<span>⏱️ 時間：<b id="time">0</b></span>
+</div>
+<div id="bossbox" hidden>
+👑 BOSS 血量：<span id="bossnum">50/50</span>
+<div id="bossbar"><div id="bossfill"></div></div>
+</div>
+<canvas id="game" width="640" height="400"></canvas>
+<div>
+<button id="start">開始遊戲</button>
+</div>
+<div id="msg">準備進入戰場！</div>
+<div id="help">
+電腦：WASD 移動、滑鼠瞄準、按住左鍵射擊。<br>
+手機：觸控拖曳移動並自動射擊。<br>
+擊敗敵人後記得撿取掉落的道具！
+</div>
+
+<script>
+(()=>{
+"use strict";
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const $=id=>document.getElementById(id);
+
+let player,enemies,shots,enemyShots,items;
+let score=0,life=5,time=0;
+let running=false,last=0,spawn=0,eliteAt=15,bossAt=60;
+let keys={},mouse={x:320,y:200,down:false};
+let effects={shield:0,speed:0,triple:0,double:0};
+let animation=0;
+
+const W=640,H=400;
+const colors={
+normal:"#f5ad4e",
+elite:"#f03d60",
+boss:"#ad65ff",
+heart:"#ff536e",
+shield:"#42caff",
+speed:"#ffd64c",
+triple:"#bc70ff",
+double:"#ffe35d"
+};
+
+function message(t){$("msg").textContent=t}
+function hud(){
+$("score").textContent=score;
+$("life").textContent=life;
+$("time").textContent=Math.floor(time);
+}
+
+function start(){
+cancelAnimationFrame(animation);
+player={x:320,y:340,cool:0,inv:0};
+enemies=[];shots=[];enemyShots=[];items=[];
+score=0;life=5;time=0;spawn=0;
+eliteAt=15;bossAt=60;
+effects={shield:0,speed:0,triple:0,double:0};
+running=true;last=0;
+$("bossbox").hidden=true;
+$("start").textContent="重新開始";
+message("戰鬥開始！消滅機器人！");
+hud();
+animation=requestAnimationFrame(loop);
+}
+
+function addEnemy(type){
+const boss=type==="boss";
+enemies.push({
+type,
+x:boss?320:25+Math.random()*590,
+y:-35,
+hp:boss?50:type==="elite"?5:1,
+max:boss?50:type==="elite"?5:1,
+age:0,fire:boss?.8:1.6
+});
+if(boss){
+$("bossbox").hidden=false;
+message("🚨 BOSS 出現！小心攻擊！");
+}
+}
+
+function dropItem(x,y,type){
+const list=["heart","shield","speed","triple","double"];
+let amount=type==="boss"?3:1;
+let chance=type==="elite"?.5:.1;
+for(let i=0;i<amount;i++){
+if(type==="boss"||Math.random()<chance){
+items.push({
+x:x+(Math.random()-.5)*50,
+y:y+(Math.random()-.5)*30,
+type:list[Math.floor(Math.random()*list.length)],
+life:12
+});
+}
+}
+}
+
+function collect(item){
+switch(item.type){
+case "heart":
+if(life<5){life++;message("❤️ 生命恢復！")}
+else{score+=50;message("❤️ 生命已滿！獲得 50 分")}
+break;
+case "shield":
+effects.shield=8;message("🛡️ 護盾啟動 8 秒！");break;
+case "speed":
+effects.speed=10;message("⚡ 移動速度提升！");break;
+case "triple":
+effects.triple=10;message("🔮 三重射擊啟動！");break;
+case "double":
+effects.double=10;message("💰 分數加倍 10 秒！");break;
+}
+}
+
+function damage(){
+if(player.inv>0||effects.shield>0)return;
+life--;player.inv=1;
+hud();
+if(life<=0){
+running=false;
+message("遊戲結束！最終分數："+score);
+$("start").textContent="再玩一次";
+}
+}
+
+function shoot(){
+if(player.cool>0)return;
+let angle=Math.atan2(mouse.y-player.y,mouse.x-player.x);
+let angles=effects.triple>0?[-.2,0,.2]:[0];
+angles.forEach(offset=>{
+let a=angle+offset;
+shots.push({
+x:player.x,y:player.y,
+vx:Math.cos(a)*450,
+vy:Math.sin(a)*450
+});
+});
+player.cool=effects.triple>0?.28:.18;
+}
+
+function update(dt){
+time+=dt;
+spawn+=dt;
+if(spawn>=1){spawn=0;addEnemy("normal")}
+if(time>=eliteAt){
+eliteAt+=15;
+if(Math.random()<.8)addEnemy("elite");
+}
+if(time>=bossAt){
+bossAt+=60;
+addEnemy("boss");
+}
+
+for(let k of ["shield","speed","triple","double"]){
+effects[k]=Math.max(0,effects[k]-dt);
+}
+
+let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);
+let dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+let len=Math.hypot(dx,dy);
+let speed=effects.speed>0?315:210;
+if(len){
+player.x+=dx/len*speed*dt;
+player.y+=dy/len*speed*dt;
+}
+player.x=Math.max(18,Math.min(622,player.x));
+player.y=Math.max(18,Math.min(382,player.y));
+player.inv=Math.max(0,player.inv-dt);
+player.cool=Math.max(0,player.cool-dt);
+
+if(mouse.down)shoot();
+
+shots.forEach(s=>{
+s.x+=s.vx*dt;s.y+=s.vy*dt;
+});
+
+for(let i=enemies.length-1;i>=0;i--){
+let e=enemies[i];
+e.age+=dt;
+if(e.type==="boss"){
+e.x=320+Math.sin(e.age)*170;
+e.y=Math.min(90,e.y+30*dt);
+}else{
+e.y+=(e.type==="elite"?65:90)*dt;
+e.x+=Math.sin(e.age*2)*15*dt;
+}
+
+e.fire-=dt;
+if(e.fire<=0){
+let n=e.type==="boss"?9:1;
+for(let j=0;j<n;j++){
+let a=n===1?
+Math.atan2(player.y-e.y,player.x-e.x):
+Math.PI/2+(j-4)*.19;
+let v=e.type==="boss"?145:110;
+enemyShots.push({
+x:e.x,y:e.y,
+vx:Math.cos(a)*v,vy:Math.sin(a)*v
+});
+}
+e.fire=e.type==="boss"?.85:1.6;
+}
+
+if(e.y>420){enemies.splice(i,1);continue}
+
+let radius=e.type==="boss"?42:e.type==="elite"?22:16;
+for(let j=shots.length-1;j>=0;j--){
+let s=shots[j];
+if(Math.hypot(e.x-s.x,e.y-s.y)<radius){
+e.hp--;shots.splice(j,1);
+if(e.hp<=0){
+let points=e.type==="boss"?1000:e.type==="elite"?100:10;
+score+=points*(effects.double>0?2:1);
+dropItem(e.x,e.y,e.type);
+if(e.type==="boss"){
+$("bossbox").hidden=true;
+message("🏆 BOSS 擊敗！獲得獎勵！");
+}
+enemies.splice(i,1);
+break;
+}
+}
+}
+
+if(enemies[i]&&Math.hypot(player.x-e.x,player.y-e.y)<(e.type==="boss"?45:23)){
+enemies.splice(i,1);
+damage();
+}
+}
+
+shots=shots.filter(s=>s.x>=0&&s.x<=W&&s.y>=0&&s.y<=H);
+
+enemyShots.forEach(s=>{
+s.x+=s.vx*dt;s.y+=s.vy*dt;
+});
+
+for(let i=enemyShots.length-1;i>=0;i--){
+let s=enemyShots[i];
+if(s.x<0||s.x>W||s.y<0||s.y>H){
+enemyShots.splice(i,1);continue;
+}
+if(Math.hypot(s.x-player.x,s.y-player.y)<19){
+enemyShots.splice(i,1);damage();
+}
+}
+
+for(let i=items.length-1;i>=0;i--){
+let it=items[i];
+it.y+=35*dt;it.life-=dt;
+if(Math.hypot(player.x-it.x,player.y-it.y)<25){
+collect(it);
+items.splice(i,1);
+}else if(it.life<=0||it.y>H){
+items.splice(i,1);
+}
+}
+
+let b=enemies.find(e=>e.type==="boss");
+if(b){
+$("bossnum").textContent=b.hp+"/"+b.max;
+$("bossfill").style.width=(b.hp/b.max*100)+"%";
+}
+hud();
+}
+
+function draw(){
+ctx.fillStyle="#10172b";
+ctx.fillRect(0,0,W,H);
+
+ctx.strokeStyle="#263554";
+for(let x=0;x<W;x+=32){
+ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+}
+for(let y=0;y<H;y+=32){
+ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();
+}
+
+enemies.forEach(e=>{
+ctx.save();
+ctx.translate(e.x,e.y);
+ctx.shadowBlur=12;
+ctx.shadowColor=colors[e.type];
+ctx.fillStyle=colors[e.type];
+
+if(e.type==="boss"){
+ctx.fillRect(-34,-30,68,60);
+ctx.fillStyle="#ffe47a";
+ctx.fillRect(-20,-8,12,8);
+ctx.fillRect(8,-8,12,8);
+}else if(e.type==="elite"){
+ctx.beginPath();
+ctx.moveTo(0,-19);ctx.lineTo(19,0);
+ctx.lineTo(0,19);ctx.lineTo(-19,0);
+ctx.fill();
+}else{
+ctx.beginPath();ctx.arc(0,0,13,0,7);ctx.fill();
+ctx.fillStyle="#28233b";
+ctx.fillRect(-7,-3,4,4);ctx.fillRect(3,-3,4,4);
+}
+ctx.restore();
+
+if(e.type!=="normal"){
+ctx.fillStyle="#444";
+ctx.fillRect(e.x-22,e.y-(e.type==="boss"?43:28),44,5);
+ctx.fillStyle=colors[e.type];
+ctx.fillRect(e.x-22,e.y-(e.type==="boss"?43:28),44*e.hp/e.max,5);
+}
+});
+
+shots.forEach(s=>{
+ctx.fillStyle="#5ceaff";
+ctx.beginPath();ctx.arc(s.x,s.y,4,0,7);ctx.fill();
+});
+
+enemyShots.forEach(s=>{
+ctx.fillStyle="#ffac53";
+ctx.beginPath();ctx.arc(s.x,s.y,5,0,7);ctx.fill();
+});
+
+items.forEach(it=>{
+ctx.save();
+ctx.shadowBlur=15;
+ctx.shadowColor=colors[it.type];
+ctx.fillStyle=colors[it.type];
+ctx.beginPath();ctx.arc(it.x,it.y,12,0,7);ctx.fill();
+ctx.fillStyle="#152039";
+ctx.font="bold 14px Arial";
+ctx.textAlign="center";
+ctx.textBaseline="middle";
+let symbols={heart:"♥",shield:"S",speed:"⚡",triple:"3",double:"2"};
+ctx.fillText(symbols[it.type],it.x,it.y);
+ctx.restore();
+});
+
+if(player){
+if(effects.shield>0){
+ctx.strokeStyle="#42caff";
+ctx.lineWidth=4;
+ctx.beginPath();ctx.arc(player.x,player.y,24,0,7);ctx.stroke();
+}
+ctx.fillStyle=player.inv>0&&Math.floor(player.inv*10)%2?"white":"#478eff";
+ctx.beginPath();ctx.arc(player.x,player.y,16,0,7);ctx.fill();
+ctx.fillStyle="#b8f0ff";
+ctx.beginPath();ctx.arc(player.x,player.y,7,0,7);ctx.fill();
+}
+
+let activeEffects=[];
+if(effects.shield>0)activeEffects.push("🛡️護盾 "+effects.shield.toFixed(1));
+if(effects.speed>0)activeEffects.push("⚡速度 "+effects.speed.toFixed(1));
+if(effects.triple>0)activeEffects.push("🔮三重 "+effects.triple.toFixed(1));
+if(effects.double>0)activeEffects.push("💰雙倍 "+effects.double.toFixed(1));
+ctx.fillStyle="#fff";
+ctx.font="13px Arial";
+ctx.textAlign="left";
+activeEffects.forEach((s,i)=>ctx.fillText(s,10,20+i*18));
+}
+
+function loop(t){
+let dt=last?Math.min(.04,(t-last)/1000):0;
+last=t;
+if(running)update(dt);
+draw();
+if(running)animation=requestAnimationFrame(loop);
+}
+
+function pointer(e){
+let r=canvas.getBoundingClientRect();
+mouse.x=(e.clientX-r.left)*W/r.width;
+mouse.y=(e.clientY-r.top)*H/r.height;
+}
+
+canvas.addEventListener("pointermove",pointer);
+canvas.addEventListener("pointerdown",e=>{
+pointer(e);mouse.down=true;
+if(e.pointerType==="touch"&&player){
+player.x=mouse.x;player.y=mouse.y;
+}
+});
+["pointerup","pointercancel","pointerleave"].forEach(ev=>
+canvas.addEventListener(ev,()=>mouse.down=false)
+);
+
+window.addEventListener("keydown",e=>{
+let k=e.key.toLowerCase();
+keys[k]=true;
+if(k.startsWith("arrow"))e.preventDefault();
+});
+window.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+$("start").addEventListener("click",start);
+draw();
+})();
+</script>
+</body>
+</html>
